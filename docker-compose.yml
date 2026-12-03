@@ -1,0 +1,64 @@
+# Zabbix 7.0 LTS lab: PostgreSQL + server + web + one Linux agent.
+# Start with:  ./scripts/gen-env.sh && docker compose up -d
+# Web UI:      http://localhost:${WEB_PORT:-8080}   (first login: Admin / zabbix, change it right away)
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: zabbix
+      POSTGRES_DB: zabbix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run ./scripts/gen-env.sh first}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zabbix -d zabbix"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [zbx]
+
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:ubuntu-7.0-latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_SERVER_HOST: postgres
+      POSTGRES_USER: zabbix
+      POSTGRES_DB: zabbix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run ./scripts/gen-env.sh first}
+    ports:
+      - "10051:10051"   # active agents and proxies connect here
+    networks: [zbx]
+
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-pgsql:ubuntu-7.0-latest
+    restart: unless-stopped
+    depends_on:
+      - zabbix-server
+    environment:
+      ZBX_SERVER_HOST: zabbix-server
+      DB_SERVER_HOST: postgres
+      POSTGRES_USER: zabbix
+      POSTGRES_DB: zabbix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run ./scripts/gen-env.sh first}
+      PHP_TZ: ${PHP_TZ:-UTC}
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    networks: [zbx]
+
+  zabbix-agent:
+    image: zabbix/zabbix-agent2:ubuntu-7.0-latest
+    restart: unless-stopped
+    environment:
+      ZBX_HOSTNAME: lab-agent
+      ZBX_SERVER_HOST: zabbix-server
+    networks: [zbx]
+
+volumes:
+  pgdata:
+
+networks:
+  zbx:

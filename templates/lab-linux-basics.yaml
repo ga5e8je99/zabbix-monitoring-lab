@@ -1,0 +1,314 @@
+zabbix_export:
+  version: '7.0'
+  template_groups:
+    - uuid: 69ebe236237d46a898b224ffac063f40
+      name: Templates/Lab
+  templates:
+    - uuid: 2fb841bb5c384717b8659fce10e4bd8b
+      template: 'Lab Linux Basics'
+      name: 'Lab Linux Basics'
+      description: 'Lab template: CPU, memory, disks, services, ping. Uses Zabbix agent (passive) and ICMP checks from the server.'
+      groups:
+        - name: Templates/Lab
+      items:
+        - uuid: 658735eb7b5d460eb1203fe528288cef
+          name: 'Agent ping'
+          key: 'agent.ping'
+          delay: 1m
+          description: '1 if the Zabbix agent answers.'
+          tags:
+            - tag: component
+              value: health
+          triggers:
+            - uuid: 0764239ff59a4dc5b9ae2fde651e28eb
+              expression: 'nodata(/Lab Linux Basics/agent.ping,5m)=1'
+              name: 'Zabbix agent is not responding on {HOST.NAME}'
+              priority: AVERAGE
+              description: 'No agent data for 5 minutes. The host may be down, the agent stopped, or port 10050 is blocked.'
+        - uuid: 07fa2672b80a4572b791d690ce29e4ae
+          name: 'ICMP ping'
+          type: SIMPLE
+          key: 'icmpping'
+          delay: 1m
+          description: '1 if the host answers ping. Checked from the Zabbix server.'
+          tags:
+            - tag: component
+              value: network
+          triggers:
+            - uuid: c12026a84c784501a15ee200a4cd9506
+              expression: 'max(/Lab Linux Basics/icmpping,#3)=0'
+              name: '{HOST.NAME} is unreachable by ping'
+              priority: HIGH
+              description: 'Three failed pings in a row. Needs fping on the Zabbix server (included in the official images).'
+        - uuid: c79ca8f60d314747a393a953545189fd
+          name: 'ICMP response time'
+          type: SIMPLE
+          key: 'icmppingsec'
+          delay: 1m
+          value_type: FLOAT
+          units: 's'
+          tags:
+            - tag: component
+              value: network
+          triggers:
+            - uuid: 21ca401223384944949965cfa6b4123e
+              expression: 'avg(/Lab Linux Basics/icmppingsec,5m)>{$LAB.PING.LATENCY.WARN}'
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: 'avg(/Lab Linux Basics/icmppingsec,5m)<{$LAB.PING.LATENCY.WARN}*0.7'
+              name: 'Ping response time on {HOST.NAME} is high'
+              priority: WARNING
+              description: 'Average ping time above the limit for 5 minutes.'
+        - uuid: 61696d3d1df44a3dae0f480780083f69
+          name: 'CPU utilization'
+          key: 'system.cpu.util'
+          delay: 1m
+          value_type: FLOAT
+          units: '%'
+          tags:
+            - tag: component
+              value: cpu
+          triggers:
+            - uuid: 02bf8cf2708f4c86802b43648da23261
+              expression: 'avg(/Lab Linux Basics/system.cpu.util,5m)>{$LAB.CPU.WARN}'
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: 'avg(/Lab Linux Basics/system.cpu.util,5m)<{$LAB.CPU.WARN}-10'
+              name: 'CPU utilization on {HOST.NAME} is high'
+              priority: WARNING
+              description: 'Average CPU above the limit for 5 minutes.'
+        - uuid: 624dfdf9d0d045cb9a812de86eeec3ca
+          name: 'Memory utilization'
+          key: 'vm.memory.size[pused]'
+          delay: 1m
+          value_type: FLOAT
+          units: '%'
+          tags:
+            - tag: component
+              value: memory
+          triggers:
+            - uuid: c2bba76012224b8ba28d546514d61189
+              expression: 'avg(/Lab Linux Basics/vm.memory.size[pused],5m)>{$LAB.MEM.WARN}'
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: 'avg(/Lab Linux Basics/vm.memory.size[pused],5m)<{$LAB.MEM.WARN}-5'
+              name: 'Memory utilization on {HOST.NAME} is high'
+              priority: AVERAGE
+              description: 'Memory in use above the limit for 5 minutes.'
+        - uuid: 9891a13fc3a847b5af047ee711ba92e7
+          name: 'Load average (5m)'
+          key: 'system.cpu.load[all,avg5]'
+          delay: 1m
+          value_type: FLOAT
+          tags:
+            - tag: component
+              value: cpu
+        - uuid: 75415de4dae540f1974dd56672f86069
+          name: 'Uptime'
+          key: 'system.uptime'
+          delay: 1m
+          units: 'uptime'
+          tags:
+            - tag: component
+              value: health
+          triggers:
+            - uuid: c80c6bee35fb46b8b81494c96cd3911d
+              expression: 'last(/Lab Linux Basics/system.uptime)<10m'
+              name: '{HOST.NAME} restarted (uptime under 10 minutes)'
+              priority: INFO
+              description: 'The host was rebooted recently.'
+      discovery_rules:
+        - uuid: 2db0133b7b7149349fe1dfa04b0ea4e2
+          name: 'Mounted filesystem discovery'
+          key: vfs.fs.discovery
+          delay: 1h
+          filter:
+            evaltype: AND_OR
+            conditions:
+              - macro: '{#FSTYPE}'
+                value: '{$LAB.FS.TYPE.NOT_MATCHES}'
+                operator: NOT_MATCHES_REGEX
+                formulaid: A
+          item_prototypes:
+            - uuid: 99abae1609f341129d4f273b77ba48b4
+              name: 'Disk used on {#FSNAME}'
+              key: 'vfs.fs.size[{#FSNAME},pused]'
+              delay: 1m
+              value_type: FLOAT
+              units: '%'
+              tags:
+                - tag: component
+                  value: disk
+              trigger_prototypes:
+                - uuid: 5d244cb920d84e2b81655cd5ad07f07a
+                  expression: 'last(/Lab Linux Basics/vfs.fs.size[{#FSNAME},pused])>{$LAB.DISK.WARN}'
+                  name: 'Disk {#FSNAME} on {HOST.NAME} is over {$LAB.DISK.WARN}% full'
+                  priority: WARNING
+                  description: 'Free some space or grow the disk.'
+                  dependencies:
+                    - name: 'Disk {#FSNAME} on {HOST.NAME} is over {$LAB.DISK.CRIT}% full'
+                      expression: 'last(/Lab Linux Basics/vfs.fs.size[{#FSNAME},pused])>{$LAB.DISK.CRIT}'
+                - uuid: ea30deaa90c242bba6641a7e3c4f7f46
+                  expression: 'last(/Lab Linux Basics/vfs.fs.size[{#FSNAME},pused])>{$LAB.DISK.CRIT}'
+                  name: 'Disk {#FSNAME} on {HOST.NAME} is over {$LAB.DISK.CRIT}% full'
+                  priority: HIGH
+                  description: 'The disk is almost full. Services may fail.'
+        - uuid: 32b093af1eb04dfd8d011d1a115372c8
+          name: 'systemd service discovery'
+          key: 'systemd.unit.discovery[service]'
+          delay: 1h
+          description: 'Needs Zabbix agent 2 on a host that runs systemd.'
+          filter:
+            evaltype: AND_OR
+            conditions:
+              - macro: '{#UNIT.NAME}'
+                value: '{$LAB.LINUX.SERVICE.MATCHES}'
+                formulaid: A
+          item_prototypes:
+            - uuid: c1803b19588b4c6cb88792293e6a80b3
+              name: 'Service {#UNIT.NAME}: active state'
+              key: 'systemd.unit.info[{#UNIT.NAME},ActiveState]'
+              delay: 1m
+              value_type: CHAR
+              tags:
+                - tag: component
+                  value: service
+              trigger_prototypes:
+                - uuid: e7fcbe1b367c40788169ee575ef41b1b
+                  expression: 'last(/Lab Linux Basics/systemd.unit.info[{#UNIT.NAME},ActiveState])<>"active"'
+                  name: 'Service {#UNIT.NAME} is not active on {HOST.NAME}'
+                  priority: AVERAGE
+                  description: 'The systemd unit is not in the active state.'
+      macros:
+        - macro: '{$LAB.CPU.WARN}'
+          value: '90'
+          description: 'CPU % that raises a warning'
+        - macro: '{$LAB.MEM.WARN}'
+          value: '90'
+          description: 'Memory % that raises a warning'
+        - macro: '{$LAB.DISK.WARN}'
+          value: '85'
+          description: 'Disk % used that raises a warning'
+        - macro: '{$LAB.DISK.CRIT}'
+          value: '95'
+          description: 'Disk % used that raises a high alert'
+        - macro: '{$LAB.PING.LATENCY.WARN}'
+          value: '0.15'
+          description: 'Ping time in seconds that raises a warning'
+        - macro: '{$LAB.FS.TYPE.NOT_MATCHES}'
+          value: '^(tmpfs|devtmpfs|overlay|squashfs|iso9660|ramfs|proc|sysfs|cgroup2?|devpts|autofs|configfs|debugfs|tracefs|securityfs|pstore|mqueue|hugetlbfs|bpf|nsfs|fusectl|binfmt_misc|rpc_pipefs|fuse.*)$'
+          description: 'Filesystem types to ignore'
+        - macro: '{$LAB.LINUX.SERVICE.MATCHES}'
+          value: '^(ssh|sshd|cron|rsyslog)\.service$'
+          description: 'Regex of systemd units to watch'
+      dashboards:
+        - uuid: c5e83e6e6b5d445f83c7cd73a84ad4af
+          name: 'Lab Linux overview'
+          pages:
+            - widgets:
+                - type: item
+                  name: 'CPU %'
+                  x: '0'
+                  'y': '0'
+                  width: '6'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: 'Lab Linux Basics'
+                        key: 'system.cpu.util'
+                - type: item
+                  name: 'Memory %'
+                  x: '6'
+                  'y': '0'
+                  width: '6'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: 'Lab Linux Basics'
+                        key: 'vm.memory.size[pused]'
+                - type: item
+                  name: 'Ping up'
+                  x: '12'
+                  'y': '0'
+                  width: '6'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: 'Lab Linux Basics'
+                        key: 'icmpping'
+                - type: item
+                  name: 'Agent up'
+                  x: '18'
+                  'y': '0'
+                  width: '6'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid.0
+                      value:
+                        host: 'Lab Linux Basics'
+                        key: 'agent.ping'
+                - type: graph
+                  name: 'CPU utilization'
+                  x: '0'
+                  'y': '3'
+                  width: '12'
+                  height: '5'
+                  fields:
+                    - type: GRAPH
+                      name: graphid.0
+                      value:
+                        host: 'Lab Linux Basics'
+                        name: 'CPU utilization'
+                - type: graph
+                  name: 'Memory utilization'
+                  x: '12'
+                  'y': '3'
+                  width: '12'
+                  height: '5'
+                  fields:
+                    - type: GRAPH
+                      name: graphid.0
+                      value:
+                        host: 'Lab Linux Basics'
+                        name: 'Memory utilization'
+                - type: graph
+                  name: 'Ping response time'
+                  x: '0'
+                  'y': '8'
+                  width: '12'
+                  height: '5'
+                  fields:
+                    - type: GRAPH
+                      name: graphid.0
+                      value:
+                        host: 'Lab Linux Basics'
+                        name: 'Ping response time'
+  graphs:
+    - uuid: 08a7070df74449f3a88ded19ef562dcc
+      name: 'CPU utilization'
+      graph_items:
+        - sortorder: '0'
+          color: 1A7C39
+          item:
+            host: 'Lab Linux Basics'
+            key: 'system.cpu.util'
+    - uuid: f7cc4af3aba144c4aca51fb5ee89868a
+      name: 'Memory utilization'
+      graph_items:
+        - sortorder: '0'
+          color: F63100
+          item:
+            host: 'Lab Linux Basics'
+            key: 'vm.memory.size[pused]'
+    - uuid: f2421449509d49529ac6c409fe68fd66
+      name: 'Ping response time'
+      graph_items:
+        - sortorder: '0'
+          color: 2774A4
+          item:
+            host: 'Lab Linux Basics'
+            key: 'icmppingsec'
